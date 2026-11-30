@@ -166,15 +166,15 @@ for bin in nvim git rg fd node npm python3 go cargo cc make unzip curl; do
   check "$bin"
 done
 
-# ── Claude Code CLI (нужен плагину claudecode.nvim) ──────────────────────────
-if command -v claude >/dev/null 2>&1; then
-  ok "claude CLI уже установлен → $(command -v claude)"
+# ── Codex CLI (нужен плагину codex.nvim) ──────────────────────────
+if command -v codex >/dev/null 2>&1; then
+  ok "codex CLI уже установлен → $(command -v codex)"
 elif command -v npm >/dev/null 2>&1; then
-  info "Устанавливаю Claude Code CLI (для claudecode.nvim)…"
-  npm install -g @anthropic-ai/claude-code \
-    || warn "Не удалось поставить claude CLI через npm — поставьте вручную: npm i -g @anthropic-ai/claude-code"
+  info "Устанавливаю Codex CLI (для codex.nvim)…"
+  npm install -g @openai/codex \
+    || warn "Не удалось поставить codex CLI через npm — поставьте вручную: npm i -g @openai/codex"
 else
-  warn "npm недоступен — пропускаю установку claude CLI (нужен для <leader>ac)."
+  warn "npm недоступен — пропускаю установку codex CLI (нужен для <leader>ac)."
 fi
 
 # ── Синхронизация плагинов и Mason-пакетов ──────────────────────────────────

@@ -12,19 +12,38 @@ local ROOT_MARKERS = {
   "mix.exs",
 }
 
+local function find_root(fname, markers)
+  local found = vim.fs.find(markers, {
+    path = vim.fs.dirname(fname),
+    upward = true,
+    stop = vim.uv.os_homedir(),
+  })[1]
+  return found and vim.fs.dirname(found)
+end
+
 local function get_project_root(fname)
   fname = fname or vim.api.nvim_buf_get_name(0)
   if fname == "" then return vim.uv.cwd() end
 
-  local dir = vim.fs.dirname(fname)
-  local found = vim.fs.find(ROOT_MARKERS, {
-    path = dir,
-    upward = true,
-    stop = vim.uv.os_homedir(),
-  })[1]
-
   -- Fall back to the file's directory (better for single-file projects)
-  return found and vim.fs.dirname(found) or dir
+  return find_root(fname, ROOT_MARKERS) or vim.fs.dirname(fname)
+end
+
+-- root_dir for servers whose definitions live outside any project (Neovim's
+-- runtime for lua_ls, SDK headers for clangd, a global site-packages for
+-- pyright). A file with no project marker joins the server that is already
+-- running instead of spawning a new one per directory that re-indexes
+-- everything — that is where `gd` into a library lands.
+local function project_or_running_root(name, markers)
+  return function(bufnr, on_dir)
+    local fname = vim.api.nvim_buf_get_name(bufnr)
+    local root = find_root(fname, markers)
+    if not root then
+      local clients = vim.lsp.get_clients({ name = name })
+      root = clients[#clients] and clients[#clients].root_dir or vim.fs.dirname(fname)
+    end
+    on_dir(root)
+  end
 end
 
 return {
@@ -32,7 +51,7 @@ return {
     "williamboman/mason.nvim",
     cmd = "Mason",
     opts = {
-      ui = { border = "single" },
+      ui = { border = require("ui").border },
       max_concurrent_installers = 4,
     },
   },
@@ -80,17 +99,6 @@ return {
       end
       -- Disable file watching to reduce LSP overhead
       capabilities.workspace.didChangeWatchedFiles.dynamicRegistration = false
-
-      -- =========================================================
-      -- Hover options (passed directly via 0.11+ API in the keymap below)
-      -- =========================================================
-      local hover_opts = {
-        border = "single",
-        winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder",
-        max_width = 80,
-        max_height = 25,
-        focusable = true,
-      }
 
       local sig_win = nil
 
@@ -151,7 +159,7 @@ return {
           end
 
           local _, win = vim.lsp.util.open_floating_preview(lines, "markdown", {
-            border = "single",
+            border = require("ui").border,
             focusable = false,
             max_width = 80,
             max_height = 15,
@@ -165,36 +173,25 @@ return {
       -- =========================================================
       -- Diagnostics
       -- =========================================================
+      local card = require("diagnostic-card")
+
+      -- "<icon> message  (source · code)" — the icon makes severity readable at a
+      -- glance, the origin tells which tool complained and what to search for.
       local function diagnostic_format(diagnostic)
-        local code = diagnostic.code
-        if not code and diagnostic.user_data and diagnostic.user_data.lsp then
-          code = diagnostic.user_data.lsp.code
-        end
-
-        local source = diagnostic.source
-
-        if code and source then
-          return string.format("%s [%s:%s]", diagnostic.message, source, tostring(code))
-        elseif code then
-          return string.format("%s [%s]", diagnostic.message, tostring(code))
-        elseif source then
-          return string.format("%s [%s]", diagnostic.message, source)
-        end
-
-        return diagnostic.message
+        local origin = card.origin(diagnostic)
+        local message = card.icon(diagnostic.severity) .. " " .. vim.trim(diagnostic.message)
+        return origin and string.format("%s  (%s)", message, origin) or message
       end
 
-      -- Icons kept in sync with the lualine diagnostics segment.
-      local diagnostic_icons = {
-        [vim.diagnostic.severity.ERROR] = " ",
-        [vim.diagnostic.severity.WARN]  = " ",
-        [vim.diagnostic.severity.INFO]  = " ",
-        [vim.diagnostic.severity.HINT]  = " ",
-      }
+      -- Sign column icons: the glyphs lualine and the cards use.
+      local diagnostic_icons = {}
+      for severity, icon in pairs(require("ui").diagnostic_icons) do
+        diagnostic_icons[severity] = icon .. " "
+      end
 
-      -- Just a colored dot on every diagnostic line EXCEPT the current one — no
-      -- inline message text. One dot per diagnostic, tinted by severity. The
-      -- current line instead gets the full multiline `virtual_lines` tree below.
+      -- Just a colored dot at the end of every diagnostic line — no inline
+      -- message text. One dot per diagnostic, tinted by severity. The cursor
+      -- line additionally gets its full messages drawn under it (below).
       local virt_text_opts = {
         current_line = false,
         prefix = "●",
@@ -203,45 +200,9 @@ return {
         format = function() return "" end,
       }
 
-      -- Full multiline "tree" for the current line — but managed manually via a
-      -- dedicated namespace instead of Neovim's native
-      -- `virtual_lines = { current_line = true }`. The native handler also renders
-      -- a diagnostic whenever the cursor is anywhere inside its (often multi-line)
-      -- range, drawing the tree at the range's *start* — so a wide rust-analyzer
-      -- macro error would show its tree many lines away from the cursor. We instead
-      -- render only diagnostics that *start* on the cursor's exact line (i.e. the
-      -- lines that carry a dot), so the tree always sits right under the cursor.
-      local vl_ns = vim.api.nvim_create_namespace("nvim.diagnostic.current_line_lines")
-      -- This namespace draws ONLY the tree; signs/dots/underline stay on the main
-      -- (LSP) namespace so nothing is duplicated.
-      vim.diagnostic.config({
-        virtual_lines = { current_line = false, format = diagnostic_format },
-        virtual_text = false,
-        signs = false,
-        underline = false,
-      }, vl_ns)
-
-      local vl_enabled = true
-      local vl_last_line = -1
-
-      local function refresh_current_line_lines(force)
-        local bufnr = vim.api.nvim_get_current_buf()
-        if not vl_enabled then
-          vim.diagnostic.hide(vl_ns, bufnr)
-          return
-        end
-        local lnum = vim.api.nvim_win_get_cursor(0)[1] - 1
-        if not force and lnum == vl_last_line then return end
-        vl_last_line = lnum
-        -- Only diagnostics that START on this line — not ones whose range merely
-        -- spans it (that is what caused the tree to "stick" far from the cursor).
-        local diags = vim.tbl_filter(function(d)
-          return d.lnum == lnum
-        end, vim.diagnostic.get(bufnr))
-        -- Empty list still clears the namespace (show() hides first), so the tree
-        -- disappears the moment the cursor leaves a diagnostic line.
-        vim.diagnostic.show(vl_ns, bufnr, diags)
-      end
+      -- The cursor line's messages are drawn under it by lua/diagnostic-lines.lua.
+      local diagnostic_lines = require("diagnostic-lines")
+      diagnostic_lines.setup()
 
       vim.diagnostic.config({
         virtual_text = virt_text_opts,
@@ -263,7 +224,7 @@ return {
         update_in_insert = false,
         severity_sort = true,
         float = {
-          border = "single",
+          border = require("ui").border,
           source = "if_many",
           focusable = false,
           max_width = 80,
@@ -271,22 +232,10 @@ return {
         },
       })
 
-      -- Drive the current-line tree: follow the cursor (line changes only) and
-      -- re-render when diagnostics update or we switch buffer/window.
-      local vl_group = vim.api.nvim_create_augroup("diagnostic_current_line_lines", { clear = true })
-      vim.api.nvim_create_autocmd("CursorMoved", {
-        group = vl_group,
-        callback = function() refresh_current_line_lines(false) end,
-      })
-      vim.api.nvim_create_autocmd({ "DiagnosticChanged", "BufEnter", "WinEnter" }, {
-        group = vl_group,
-        callback = function() refresh_current_line_lines(true) end,
-      })
-
       -- =========================================================
       -- Diagnostic navigation (global — always available)
       -- =========================================================
-      -- Landing on a diagnostic line surfaces the full `virtual_lines` message,
+      -- Landing on a diagnostic line surfaces its full message underneath,
       -- so no jump-float is needed here.
       local function jump(count, severity)
         return function()
@@ -302,13 +251,17 @@ return {
       vim.keymap.set("n", "]w", jump(1, sev.WARN),  { desc = "Next warning" })
       vim.keymap.set("n", "[w", jump(-1, sev.WARN), { desc = "Prev warning" })
 
+      -- Full details card (related locations, docs link, available fixes).
+      -- Global, not LspAttach-only: linters and other non-LSP sources count too.
+      vim.keymap.set("n", "<leader>ld", card.open, { desc = "Diagnostic details" })
+      vim.keymap.set("n", "<leader>ly", card.copy, { desc = "Copy line diagnostics" })
+
       -- =========================================================
       -- Diagnostic display toggles (under <leader>u = UI/Toggle)
       -- =========================================================
       vim.keymap.set("n", "<leader>ux", function()
-        vl_enabled = not vl_enabled
-        refresh_current_line_lines(true)
-        vim.notify("Diagnostic lines " .. (vl_enabled and "on" or "off"), vim.log.levels.INFO)
+        local on = diagnostic_lines.toggle()
+        vim.notify("Diagnostic lines " .. (on and "on" or "off"), vim.log.levels.INFO)
       end, { desc = "Toggle diagnostic virtual lines" })
 
       vim.keymap.set("n", "<leader>uv", function()
@@ -322,6 +275,21 @@ return {
         vim.diagnostic.enable(not on)
         vim.notify("Diagnostics " .. (on and "off" or "on"), vim.log.levels.INFO)
       end, { desc = "Toggle diagnostics" })
+
+      -- =========================================================
+      -- Inlay hints: inline, but at end of line on the line being typed on so
+      -- they don't shove the cursor around (lua/inlay-hints.lua)
+      -- =========================================================
+      local inlay_hints = require("inlay-hints")
+      inlay_hints.setup()
+      vim.keymap.set("n", "<leader>uh", function()
+        local on = inlay_hints.toggle()
+        vim.notify("Inlay hints " .. (on and "on" or "off"), vim.log.levels.INFO)
+      end, { desc = "Toggle inlay hints" })
+
+      -- Code action that finishes a hand-made rename across the project
+      -- (lua/rename-fix.lua)
+      require("rename-fix").setup()
 
       -- =========================================================
       -- LspAttach: keymaps and per-client tweaks (replacement for on_attach)
@@ -353,10 +321,12 @@ return {
           local keymap_opts = { buffer = bufnr }
 
           if client.supports_method("textDocument/inlayHint") then
-            vim.lsp.inlay_hint.enable(true, { bufnr = bufnr })
+            inlay_hints.attach(bufnr)
           end
 
-          vim.keymap.set("n", "K", function() vim.lsp.buf.hover(hover_opts) end, vim.tbl_extend("keep", { desc = "Hover" }, keymap_opts))
+          -- Docs + definition location + reference count (lua/hover-card.lua)
+          local hover = require("hover-card")
+          vim.keymap.set("n", "K", hover.open, vim.tbl_extend("keep", { desc = "Hover" }, keymap_opts))
           vim.keymap.set("i", "<C-k>", signature, vim.tbl_extend("keep", { desc = "Signature" }, keymap_opts))
 
           vim.api.nvim_create_autocmd({ "InsertLeave", "CursorMoved" }, {
@@ -370,12 +340,10 @@ return {
           vim.keymap.set("n", "gi", function()
             require("telescope.builtin").lsp_implementations({ reuse_win = true, initial_mode = "normal" })
           end, vim.tbl_extend("keep", { desc = "Implementation" }, keymap_opts))
-          vim.keymap.set("n", "gr", function()
-            require("telescope.builtin").lsp_references({ include_declaration = false, initial_mode = "normal" })
-          end, vim.tbl_extend("keep", { desc = "References" }, keymap_opts))
+          -- Peek window with code preview (lua/plugins/glance.lua)
+          vim.keymap.set("n", "gr", "<cmd>Glance references<cr>", vim.tbl_extend("keep", { desc = "References (peek)" }, keymap_opts))
           vim.keymap.set("n", "<leader>ca", vim.lsp.buf.code_action, vim.tbl_extend("keep", { desc = "Code Action" }, keymap_opts))
           vim.keymap.set("n", "<leader>r", vim.lsp.buf.rename, vim.tbl_extend("keep", { desc = "Rename" }, keymap_opts))
-          vim.keymap.set("n", "<leader>ld", vim.diagnostic.open_float, vim.tbl_extend("keep", { desc = "Diagnostics float" }, keymap_opts))
           vim.keymap.set({ "n", "v" }, "<leader>lf", function()
             vim.lsp.buf.format({ async = true, timeout_ms = 5000 })
           end, vim.tbl_extend("keep", { desc = "Format" }, keymap_opts))
@@ -385,22 +353,30 @@ return {
       -- =========================================================
       -- Common server options
       -- =========================================================
-      local common = {
+      local base = {
         capabilities = capabilities,
         flags = {
           debounce_text_changes = 150,
         },
+      }
+      -- Generic root finder, only for servers lspconfig has no smarter
+      -- root_dir for. gopls, ts_ls and rust_analyzer keep lspconfig's
+      -- (workspace roots, module cache / registry reuse, lock files).
+      local common = vim.tbl_extend("force", base, {
         root_markers = ROOT_MARKERS,
         root_dir = function(bufnr, on_dir)
           local fname = vim.api.nvim_buf_get_name(bufnr)
           on_dir(get_project_root(fname))
         end,
-      }
+      })
 
       -- =========================================================
       -- Servers
       -- =========================================================
-      vim.lsp.config("lua_ls", vim.tbl_deep_extend("force", common, {
+      vim.lsp.config("lua_ls", vim.tbl_deep_extend("force", base, {
+        root_dir = project_or_running_root("lua_ls", {
+          ".luarc.json", ".luarc.jsonc", ".emmyrc.json", ".stylua.toml", "stylua.toml", "selene.toml", ".git",
+        }),
         settings = {
           Lua = {
             runtime = { version = "LuaJIT" },
@@ -425,7 +401,7 @@ return {
         },
       }))
 
-      vim.lsp.config("ts_ls", vim.tbl_deep_extend("force", common, {
+      vim.lsp.config("ts_ls", vim.tbl_deep_extend("force", base, {
         init_options = {
           preferences = {
             includeCompletionsForImportStatements = true,
@@ -461,7 +437,10 @@ return {
         },
       }))
 
-      vim.lsp.config("pyright", vim.tbl_deep_extend("force", common, {
+      vim.lsp.config("pyright", vim.tbl_deep_extend("force", base, {
+        root_dir = project_or_running_root("pyright", {
+          "pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", ".git",
+        }),
         settings = {
           python = {
             analysis = {
@@ -481,7 +460,7 @@ return {
         },
       }))
 
-      vim.lsp.config("gopls", vim.tbl_deep_extend("force", common, {
+      vim.lsp.config("gopls", vim.tbl_deep_extend("force", base, {
         settings = {
           gopls = {
             usePlaceholders = true,
@@ -499,7 +478,10 @@ return {
         },
       }))
 
-      vim.lsp.config("clangd", vim.tbl_deep_extend("force", common, {
+      vim.lsp.config("clangd", vim.tbl_deep_extend("force", base, {
+        root_dir = project_or_running_root("clangd", {
+          ".clangd", ".clang-tidy", ".clang-format", "compile_commands.json", "compile_flags.txt", "configure.ac", ".git",
+        }),
         cmd = {
           "clangd",
           -- Parallelise background indexing across cores (leave a few free).
@@ -518,7 +500,10 @@ return {
         },
       }))
 
-      vim.lsp.config("rust_analyzer", vim.tbl_deep_extend("force", common, {
+      -- lspconfig's root_dir resolves the *cargo workspace* root (so every
+      -- member crate shares one server) and reuses the running server for files
+      -- under ~/.cargo/registry and the rustup sysroot.
+      vim.lsp.config("rust_analyzer", vim.tbl_deep_extend("force", base, {
         -- Prefer the rustup proxy at ~/.cargo/bin/rust-analyzer: it honours the
         -- project's rust-toolchain.toml (per-project pin) and gives sysroot
         -- access for stdlib docs. Do NOT hardcode `rustup run stable` — that
@@ -536,30 +521,36 @@ return {
             checkOnSave = true,
             check = {
               command = "clippy",
-              -- Speed: don't compile tests/benches/examples on every save,
-              -- and use a separate target dir so the on-save check never
-              -- blocks on the file lock held by a manual `cargo build`.
+              -- Speed: don't compile tests/benches/examples on every save.
               allTargets = false,
-              extraArgs = { "--target-dir", "target/rust-analyzer" },
-              -- Cache rustc invocations from the on-save clippy run. Big win on
-              -- dependencies and cold `target-dir` starts. Only applies if
-              -- `sccache` is on PATH — otherwise this env var is ignored and
-              -- compilation falls back to plain rustc.
-              extraEnv = vim.fn.executable("sccache") == 1
-                and { RUSTC_WRAPPER = "sccache" }
-                or nil,
             },
             cargo = {
               allFeatures = true,
               buildScripts = { enable = true },
               sysroot = "discover",
-            },
-            rustc = {
-              source = "discover",
+              -- target/rust-analyzer for build scripts, proc-macros AND the
+              -- on-save clippy. One shared dir means they're compiled once and
+              -- stay warm across restarts, and startup never waits on the
+              -- Cargo lock held by a manual `cargo build` / `cargo run`.
+              targetDir = true,
+              -- Cache rustc invocations (build scripts, proc-macro deps,
+              -- clippy). Only applies if `sccache` is on PATH.
+              extraEnv = vim.fn.executable("sccache") == 1
+                and { RUSTC_WRAPPER = "sccache" }
+                or nil,
             },
             procMacro = {
               enable = true,
             },
+            -- Indexing ("cachePriming") uses one thread per *physical* core by
+            -- default; on hyper-threaded CPUs "logical" doubles the workers.
+            -- Same result, just sooner.
+            cachePriming = {
+              numThreads = "logical",
+            },
+            -- Same for the main worker pool that answers requests (hover,
+            -- completion, diagnostics) while indexing is still running.
+            numThreads = "logical",
             -- Ensure stdlib hover docs (Vec, Option, etc.) are rendered
             hover = {
               documentation = {

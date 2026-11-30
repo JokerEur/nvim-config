@@ -34,25 +34,13 @@ return {
     },
     config = function()
       local cmp = require("cmp")
-      local lspkind = require("lspkind")
+      local card = require("completion-card")
+      card.setup()
       local luasnip = require("luasnip")
-
-      -- Precompute lspkind formatter for better performance
-      local lspkind_format = lspkind.cmp_format({
-        mode = "symbol_text",
-        maxwidth = 40,
-        ellipsis_char = "...",
-        menu = {
-          nvim_lsp = "LSP",
-          luasnip = "Snip",
-          buffer = "Buf",
-          path = "Path",
-        },
-      })
 
       -- Clean border style
       local border_opts = {
-        border = "single",
+        border = require("ui").border,
         winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder,CursorLine:PmenuSel",
       }
 
@@ -71,12 +59,8 @@ return {
             col_offset = -3,
             side_padding = 0,
           },
-          documentation = {
-            border = border_opts.border,
-            winhighlight = border_opts.winhighlight,
-            max_width = 60,
-            max_height = 15,
-          },
+          -- Same look as the `K` hover card (lua/completion-card.lua)
+          documentation = card.window(),
         },
 
         -- Smart mappings - FIXED: Added C-n/C-p mappings
@@ -87,9 +71,22 @@ return {
             select = true,
             behavior = cmp.ConfirmBehavior.Replace,
           }),
-          -- Faster navigation in the completion menu
-          ["<C-n>"] = cmp.mapping.select_next_item({ behavior = cmp.SelectBehavior.Select }),
-          ["<C-p>"] = cmp.mapping.select_prev_item({ behavior = cmp.SelectBehavior.Select }),
+          -- Navigate the completion menu with C-j/C-k. When the menu is closed
+          -- they fall back to their normal insert-mode mapping (C-k = signature help).
+          ["<C-j>"] = cmp.mapping(function(fallback)
+            if cmp.visible() then
+              cmp.select_next_item({ behavior = cmp.SelectBehavior.Select })
+            else
+              fallback()
+            end
+          end, { "i", "s" }),
+          ["<C-k>"] = cmp.mapping(function(fallback)
+            if cmp.visible() then
+              cmp.select_prev_item({ behavior = cmp.SelectBehavior.Select })
+            else
+              fallback()
+            end
+          end, { "i", "s" }),
           -- Scroll documentation without leaving insert mode
           ["<C-f>"] = cmp.mapping.scroll_docs(4),
           ["<C-b>"] = cmp.mapping.scroll_docs(-4),
@@ -119,6 +116,9 @@ return {
             name = "buffer",
             priority = 250,
             max_item_count = 5,
+            -- Plain buffer words only after 3 chars, so they don't crowd the
+            -- menu while the LSP is still answering.
+            keyword_length = 3,
             option = {
               get_bufnrs = function()
                 -- Only consider visible buffers
@@ -132,25 +132,29 @@ return {
           },
         },
 
-        -- Fast but simple formatting (no signature in menu)
+        -- icon · label+signature · kind · module/type + source (lua/completion-card.lua)
         formatting = {
-          fields = { "kind", "abbr", "menu" },
-          format = function(entry, vim_item)
-            return lspkind_format(entry, vim_item)
-          end,
+          fields = { "icon", "abbr", "kind", "menu" },
+          expandable_indicator = true,
+          format = card.format,
         },
 
         -- Performance optimizations
         performance = {
-          debounce = 60,
+          -- Delay between a source answering and the menu redrawing.
+          debounce = 20,
           throttle = 20,
           max_view_entries = 12,
-          fetching_timeout = 1000,
+          -- How long the menu waits for a slow LSP before showing what the
+          -- other sources already have (LSP items merge in when they arrive).
+          fetching_timeout = 200,
         },
 
         -- Completion behavior - IMPORTANT: Remove autocomplete triggers
         completion = {
-          completeopt = "menu,menuone,noinsert,noselect",
+          -- First item highlighted: <CR> accepts what you see (noinsert keeps
+          -- the typed text until then).
+          completeopt = "menu,menuone,noinsert",
           keyword_length = 2,
           -- Default includes InsertEnter + TextChanged; InsertEnter can feel like a freeze in big projects
           -- (especially with AI sources). Keep auto-complete while typing only.
@@ -207,20 +211,6 @@ return {
       -- Global optimizations
       vim.o.completeopt = "menu,menuone,noselect,noinsert"
       vim.o.pumheight = 10
-
-      -- Make completion source/signature column less prominent than main text
-      vim.api.nvim_create_autocmd("ColorScheme", {
-        pattern = "*",
-        callback = function()
-          -- `CmpItemMenu` is used for the right-hand column (e.g. "LSP · fn(K, V)")
-          vim.api.nvim_set_hl(0, "CmpItemMenu", { link = "Comment" })
-        end,
-      })
-
-      -- Apply highlight immediately on startup
-      vim.schedule(function()
-        vim.api.nvim_set_hl(0, "CmpItemMenu", { link = "Comment" })
-      end)
     end,
   },
 }

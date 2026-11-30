@@ -1,3 +1,5 @@
+-- Pickers live in lua/finder.lua; this spec wires the keys and draws every
+-- Telescope window with the "card" layout and the shared style (lua/ui.lua).
 return {
 	-- Telescope Core
 	{
@@ -11,103 +13,81 @@ return {
 		},
 		cmd = "Telescope",
 		keys = {
-			{
-				"<leader>ff",
-				function()
-					require("telescope.builtin").find_files()
-				end,
-				desc = "Find Files",
-			},
-			{
-				"<leader>fg",
-				function()
-					require("telescope.builtin").live_grep()
-				end,
-				desc = "Live Grep",
-			},
-			{
-				"<leader>fg",
-				function()
-					local saved = vim.fn.getreg('"')
-					vim.cmd('noau normal! y')
-					local sel = vim.fn.getreg('"')
-					vim.fn.setreg('"', saved)
-					require("telescope.builtin").live_grep({ default_text = sel })
-				end,
-				mode = "v",
-				desc = "Live Grep (selection)",
-			},
-			{
-				"<leader>fb",
-				function()
-					require("telescope.builtin").buffers()
-				end,
-				desc = "Find Buffers",
-			},
-			{
-				"<leader>fc",
-				function()
-					require("telescope.builtin").git_commits()
-				end,
-				desc = "Git Commits",
-			},
-			{
-				"<leader>fw",
-				function()
-					require("telescope.builtin").current_buffer_fuzzy_find()
-				end,
-				desc = "Find word in current buffer",
-			},
+			{ "<leader>ff", function() require("finder").files() end, desc = "Find Files" },
+			{ "<leader>fg", function() require("finder").grep() end, desc = "Live Grep" },
+			{ "<leader>fg", function() require("finder").grep_selection() end, mode = "v", desc = "Live Grep (selection)" },
+			{ "<leader>fb", function() require("finder").buffers() end, desc = "Find Buffers" },
+			{ "<leader>fc", function() require("finder").commits() end, desc = "Git Commits" },
+			{ "<leader>fw", function() require("finder").buffer_lines() end, desc = "Find word in current buffer" },
 		},
 		config = function()
 			local telescope = require("telescope")
 			local actions = require("telescope.actions")
+			local finder = require("finder")
+			local ui = require("ui")
 			local trouble_ok, trouble_tel = pcall(require, "trouble.sources.telescope")
 			local open_with_trouble = trouble_ok and trouble_tel.open or nil
 			local add_to_trouble   = trouble_ok and trouble_tel.add  or nil
 
+			local strategies = require("telescope.pickers.layout_strategies")
+			strategies.card = finder.layout
+			strategies.card_cursor = finder.layout_cursor
+
+			-- Git-status badge colors, linked to existing highlight groups so
+			-- they follow whatever colorscheme is active.
+			for name, link in pairs({
+				TelescopeGitAdd = "String",
+				TelescopeGitChange = "DiagnosticWarn",
+				TelescopeGitDelete = "DiagnosticError",
+				TelescopeGitRename = "DiagnosticInfo",
+				TelescopeGitUntracked = "Comment",
+			}) do
+				vim.api.nvim_set_hl(0, name, { link = link, default = true })
+			end
+
 			telescope.setup({
 				defaults = {
-					-- No borders - clean look
-					border = true,
-
-					layout_strategy = "vertical",
+					-- Docked to the bottom, full width: easier to keep an eye
+					-- on while typing than a centered popup.
+					layout_strategy = "card",
 					layout_config = {
-						vertical = {
-							width = 0.6,
-							height = 0.8,
-							preview_cutoff = 30,
-							prompt_position = "top",
-						},
+						height = 0.5,
+						preview_width = 0.5,
+						preview_cutoff = 100,
 					},
 
-					-- Clean visual configuration
-					prompt_prefix = "   ",
-					selection_caret = "  ",
+					prompt_prefix = ui.icons.prompt,
+					selection_caret = ui.icons.caret,
 					entry_prefix = "  ",
+					multi_icon = "+ ",
 					initial_mode = "insert",
 					sorting_strategy = "ascending",
+					results_title = false,
+					dynamic_preview_title = true,
+					get_status_text = finder.status_text,
 
 					-- Essential mappings
-						mappings = {
-							i = {
-								["<C-j>"] = actions.move_selection_next,
-								["<C-k>"] = actions.move_selection_previous,
-								["<C-c>"] = actions.close,
-								["<Esc>"] = actions.close,
-								["<CR>"] = actions.select_default,
-								["<C-x>"] = actions.select_horizontal,
-								["<C-v>"] = actions.select_vertical,
-								["<C-t>"] = open_with_trouble,
-								["<C-a>"] = add_to_trouble,
-							},
-							n = {
-								["q"] = actions.close,
-								["<CR>"] = actions.select_default,
-								["<C-t>"] = open_with_trouble,
-								["<C-a>"] = add_to_trouble,
-							},
+					mappings = {
+						i = {
+							["<C-j>"] = actions.move_selection_next,
+							["<C-k>"] = actions.move_selection_previous,
+							["<C-c>"] = actions.close,
+							["<Esc>"] = actions.close,
+							["<CR>"] = actions.select_default,
+							["<C-x>"] = actions.select_horizontal,
+							["<C-v>"] = actions.select_vertical,
+							["<C-d>"] = actions.preview_scrolling_down,
+							["<C-u>"] = actions.preview_scrolling_up,
+							["<C-t>"] = open_with_trouble,
+							["<C-a>"] = add_to_trouble,
 						},
+						n = {
+							["q"] = actions.close,
+							["<CR>"] = actions.select_default,
+							["<C-t>"] = open_with_trouble,
+							["<C-a>"] = add_to_trouble,
+						},
+					},
 
 					-- File handling
 					file_ignore_patterns = {
@@ -129,45 +109,16 @@ return {
 						"--column",
 						"--smart-case",
 						"--hidden",
+						"--glob=!.git/",
 					},
 
-					-- UI improvements
 					preview = {
 						timeout = 80,
 						treesitter = true,
 					},
 					color_devicons = true,
 					set_env = { ["COLORTERM"] = "truecolor" },
-
-					-- Subtle visual enhancements without borders
-					winblend = 0, -- Solid background
-				},
-
-				pickers = {
-					find_files = {
-						find_command = { "fd", "--type", "f", "--hidden", "--exclude", ".git" },
-						layout_config = {
-							vertical = { width = 0.65, height = 0.75 },
-						},
-					},
-					live_grep = {
-						additional_args = function()
-							return { "--hidden" }
-						end,
-						layout_config = {
-							vertical = { width = 0.75, height = 0.85 },
-						},
-					},
-					buffers = {
-						layout_config = {
-							vertical = { width = 0.6, height = 0.6 },
-						},
-					},
-					help_tags = {
-						layout_config = {
-							vertical = { width = 0.6, height = 0.7 },
-						},
-					},
+					winblend = 0,
 				},
 
 				extensions = {
@@ -177,24 +128,13 @@ return {
 						override_file_sorter = true,
 						case_mode = "smart_case",
 					},
-					["ui-select"] = {
-						require("telescope.themes").get_dropdown({
-							width = 0.4,
-							previewer = false,
-							borderchars = {
-								prompt  = { "─", "│", " ", "│", "┌", "┐", "│", "│" },
-								results = { "─", "│", "─", "│", "├", "┤", "┘", "└" },
-								preview = { "─", "│", "─", "│", "┌", "┐", "┘", "└" },
-							},
-						}),
-					},
+					["ui-select"] = { ui.telescope_select() },
 				},
 			})
 
 			-- Load extensions
 			telescope.load_extension("fzf")
 			telescope.load_extension("ui-select")
-
 		end,
 	},
 }

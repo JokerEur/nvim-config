@@ -12,12 +12,13 @@ local M = {}
 M.default = "kanagawa-dragon"
 
 -- Curated list shown in the fallback picker (vim.ui.select).
--- The Snacks picker below discovers every installed scheme automatically.
+-- The Telescope picker below discovers every installed scheme automatically.
 M.schemes = {
 	"kanagawa-dragon",
 	"kanagawa-wave",
 	"kanagawa-lotus",
 	"moonfly",
+	"gruvbox",
 }
 
 -- Where the chosen scheme is persisted.
@@ -65,16 +66,10 @@ end
 
 -- Open an interactive picker to switch and persist the colorscheme.
 function M.pick()
-	-- Preferred: Snacks picker with live preview + revert-on-cancel.
-	if Snacks and Snacks.picker and Snacks.picker.colorschemes then
-		Snacks.picker.colorschemes({
-			confirm = function(picker, item)
-				picker:close()
-				if item then
-					M.set(item.text)
-				end
-			end,
-		})
+	-- Preferred: the Telescope card (lua/finder.lua) with live preview +
+	-- revert-on-cancel, like every other picker.
+	if pcall(require, "telescope") then
+		require("finder").colorschemes(M.set, M.load())
 		return
 	end
 
@@ -94,11 +89,21 @@ end
 
 -- Tame LSP inlay hints (`: string`, `msg:`, `arg1:` …). Some schemes (e.g.
 -- moonfly) give LspInlayHint a solid background that reads as gray boxes. Link
--- it to Comment and drop any background so hints sit quietly inline, matching
--- whatever scheme is active. Loading a scheme resets highlights, so re-apply on
--- every ColorScheme (and once now for the current scheme).
+-- it to the color actually used for comments and drop any background so hints
+-- sit quietly inline, matching whatever scheme is active. Loading a scheme
+-- resets highlights, so re-apply on every ColorScheme (and once now for the
+-- current scheme).
+--
+-- Prefer the treesitter `@comment` capture over the classic `Comment` group:
+-- some schemes (e.g. this gruvbox fork) style them differently, and `@comment`
+-- is what actually renders on `--`/`//` comments in a treesitter buffer, so
+-- it's the true "quiet, receded" reference color. `Comment` is the fallback
+-- for schemes that don't set `@comment`.
 local function fix_inlay_hint()
-	local ok, comment = pcall(vim.api.nvim_get_hl, 0, { name = "Comment", link = false })
+	local ok, comment = pcall(vim.api.nvim_get_hl, 0, { name = "@comment", link = false })
+	if not ok or not comment or type(comment.fg) ~= "number" then
+		ok, comment = pcall(vim.api.nvim_get_hl, 0, { name = "Comment", link = false })
+	end
 	local spec = { italic = true, bg = "NONE" }
 	if ok and comment and type(comment.fg) == "number" then
 		spec.fg = string.format("#%06x", comment.fg)

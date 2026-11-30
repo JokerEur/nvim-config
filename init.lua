@@ -30,9 +30,14 @@ end
 vim.lsp.set_log_level("ERROR")
 
 require("nvim-options")
+require("ui").setup()
+require("git-info").setup()
+require("mru").setup()
 require("lazy").setup({
 	{ import = "plugins" },
 	{ import = "colorschemes" },
+}, {
+	ui = { border = require("ui").border },
 })
 
 -- Apply the user's persisted colorscheme (see lua/colorscheme.lua).

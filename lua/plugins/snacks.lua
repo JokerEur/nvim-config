@@ -54,10 +54,10 @@ return {
   ██║  ██╗██║  ██║██║ ╚████║██║  ██║╚██████╔╝██║  ██║╚███╔███╔╝██║  ██║
   ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝ ╚══╝╚══╝ ╚═╝  ╚═╝]],
         keys = {
-          { icon = " ", key = "f", desc = "Find File",    action = ":lua Snacks.dashboard.pick('files')" },
-          { icon = " ", key = "g", desc = "Live Grep",    action = ":lua Snacks.dashboard.pick('live_grep')" },
-          { icon = " ", key = "r", desc = "Recent Files", action = ":lua Snacks.dashboard.pick('oldfiles')" },
-          { icon = " ", key = "c", desc = "Config",       action = ":lua Snacks.dashboard.pick('files', {cwd = vim.fn.stdpath('config')})" },
+          { icon = " ", key = "f", desc = "Find File",    action = function() require("finder").files() end },
+          { icon = " ", key = "g", desc = "Live Grep",    action = function() require("finder").grep() end },
+          { icon = " ", key = "r", desc = "Recent Files", action = function() require("finder").recent() end },
+          { icon = " ", key = "c", desc = "Config",       action = function() require("finder").files({ cwd = vim.fn.stdpath("config") }) end },
           { icon = "󰏘 ", key = "t", desc = "Colorscheme",  action = ":lua require('colorscheme').pick()" },
           { icon = "󰒲 ", key = "L", desc = "Lazy",        action = ":Lazy" },
           { icon = " ", key = "q", desc = "Quit",         action = ":qa" },

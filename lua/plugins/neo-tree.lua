@@ -29,10 +29,17 @@ return {
 		vim.fn.sign_define("DiagnosticSignInfo", { text = "", texthl = "DiagnosticSignInfo" })
 		vim.fn.sign_define("DiagnosticSignHint", { text = "󰌵", texthl = "DiagnosticSignHint" })
 
+		-- `K` / `i`: the info card beside the tree, like `K` in code.
+		local info_card = { function() require("tree-card").toggle() end, desc = "info card" }
+
 		require("neo-tree").setup({
+			-- Only the file tree: buffers are in the tabline, git in the
+			-- statusline, the tree's winbar and `<leader>g`.
+			sources = { "filesystem" },
+
 			open_files_do_not_replace_types = { "terminal", "Trouble", "qf", "Outline" },
 
-			popup_border_style = "rounded",
+			popup_border_style = require("ui").border,
 			sort_case_insensitive = true,
 
 			enable_git_status = true,
@@ -41,6 +48,33 @@ return {
 			use_default_mappings = false,
 
 			close_if_last_window = true,
+
+			event_handlers = {
+				-- `nvim .`: the hijack puts an empty [No Name] buffer in place of
+				-- the directory, and neo-tree opens files with bufadd + :buffer,
+				-- so Vim never reuses it the way `:edit` would. Drop it once a
+				-- file replaces it (only if still empty, unnamed and hidden).
+				{
+					event = "file_opened",
+					handler = function()
+						local prev = vim.fn.bufnr("#")
+						if prev < 1 or prev == vim.api.nvim_get_current_buf() then return end
+						local bo = vim.bo[prev]
+						if bo.buflisted and bo.buftype == "" and not bo.modified
+							and vim.api.nvim_buf_get_name(prev) == ""
+							and vim.api.nvim_buf_line_count(prev) == 1
+							and vim.api.nvim_buf_get_lines(prev, 0, 1, false)[1] == ""
+							and #vim.fn.win_findbuf(prev) == 0
+						then
+							pcall(vim.api.nvim_buf_delete, prev, {})
+						end
+					end,
+				},
+			},
+
+			-- The winbar shows the root folder (lua/tree-card.lua), so the
+			-- first line of the tree is not spent on it.
+			hide_root_node = true,
 
 			default_component_configs = {
 				container = {
@@ -53,7 +87,7 @@ return {
 					indent_marker = "│",
 					last_indent_marker = "└",
 					highlight = "NeoTreeIndentMarker",
-					with_expanders = true,
+					with_expanders = false,
 					expander_collapsed = "",
 					expander_expanded = "",
 					expander_highlight = "NeoTreeExpander",
@@ -152,7 +186,8 @@ return {
 						["c"] = { "copy", config = { show_path = "relative" } },
 						["m"] = { "move", config = { show_path = "relative" } },
 						-- Info & search
-						["i"] = "show_file_details",
+						["K"] = info_card,
+						["i"] = info_card,
 						["f"] = "fuzzy_finder",
 						["F"] = "fuzzy_finder_directory",
 						["#"] = "fuzzy_sorter",
@@ -162,8 +197,6 @@ return {
 						["q"] = "close_window",
 						["R"] = "refresh",
 						["?"] = "show_help",
-						["<"] = "prev_source",
-						[">"] = "next_source",
 						["zh"] = "toggle_hidden",
 						-- Sort
 						["oc"] = { "order_by_created", nowait = false },
@@ -215,7 +248,7 @@ return {
 				},
 			},
 
-			-- Global window config (for non-filesystem sources)
+			-- Global window config (popups and floats of the tree)
 			window = {
 				position = "right",
 				width = 40,
@@ -238,73 +271,31 @@ return {
 					["p"] = "paste_from_clipboard",
 					["c"] = "copy",
 					["m"] = "move",
-					["i"] = "show_file_details",
+					["K"] = info_card,
+					["i"] = info_card,
 					["q"] = "close_window",
 					["R"] = "refresh",
 					["?"] = "show_help",
-					["<"] = "prev_source",
-					[">"] = "next_source",
 				}
 			},
-
-			-- Source selector (tabs at the top)
-			source_selector = {
-				winbar = false,
-				statusline = false,
-				separator = { left = "", right = "" },
-				show_scrolled_off_parent_node = true,
-				sources = {
-					{ source = "filesystem", display_name = " 󰉓 Files " },
-					{ source = "buffers", display_name = " 󰈙 Buffers " },
-					{ source = "git_status", display_name = " 󰊢 Git " },
-				},
-			},
-
-			-- Buffers
-			buffers = {
-				follow_current_file = {
-					enabled = true,
-					leave_dirs_open = false,
-				},
-				group_empty_dirs = true,
-				show_unloaded = true,
-				window = {
-					position = "left",
-					mappings = {
-						["<space>"] = "toggle_node",
-						["<2-LeftMouse>"] = "open",
-						["<cr>"] = "open",
-						["l"] = "open",
-						["S"] = "open_split",
-						["s"] = "open_vsplit",
-						["t"] = "open_tabnew",
-						["i"] = "show_file_details",
-						["C"] = "close_node",
-						["bd"] = "buffer_delete",
-						["<"] = "prev_source",
-						[">"] = "next_source",
-					}
-				},
-			},
-
-			-- Git status
-			git_status = {
-				window = {
-					position = "float",
-					mappings = {
-						["A"]  = "git_add_all",
-						["gu"] = "git_unstage_file",
-						["ga"] = "git_add_file",
-						["gr"] = "git_revert_file",
-						["gc"] = "git_commit",
-						["gp"] = "git_push",
-						["gg"] = "git_commit_and_push",
-						["<cr>"] = "open",
-						["q"] = "close_window",
-					}
-				},
-			},
 		})
+
+		-- With hide_root_node, revealing the root itself (e.g. `nvim .`, where
+		-- the current buffer is the directory) loops forever: the root has no
+		-- line, so focus_node -> expand_to_node -> render_tree ->
+		-- position.restore -> focus_node again, until "stack overflow". Refuse
+		-- the nested call; the outer one then gives up cleanly.
+		local renderer = require("neo-tree.ui.renderer")
+		local focus_node = renderer.focus_node
+		local focusing = false
+		renderer.focus_node = function(...)
+			if focusing then return false end
+			focusing = true
+			local ok, res = pcall(focus_node, ...)
+			focusing = false
+			if not ok then error(res, 0) end
+			return res
+		end
 
 		-- =====================================================================
 		-- Follow the active colorscheme.
@@ -350,9 +341,13 @@ return {
 			local warn      = pick("fg", { "DiagnosticWarn", "WarningMsg" }, "#E0AF68")
 			local err       = pick("fg", { "DiagnosticError", "ErrorMsg" }, "#F7768E")
 
-			-- Base (link so window bg/borders match the scheme)
-			vim.api.nvim_set_hl(0, "NeoTreeNormal", { link = "Normal" })
-			vim.api.nvim_set_hl(0, "NeoTreeNormalNC", { link = "NormalNC" })
+			-- Base: the tree sits on the float background, like the cards.
+			vim.api.nvim_set_hl(0, "NeoTreeNormal", { link = "NormalFloat" })
+			vim.api.nvim_set_hl(0, "NeoTreeNormalNC", { link = "NormalFloat" })
+			vim.api.nvim_set_hl(0, "NeoTreeEndOfBuffer", { fg = hl("NormalFloat", "bg") or hl("Normal", "bg") })
+			vim.api.nvim_set_hl(0, "NeoTreeCursorLine", { link = "CursorLine" })
+			vim.api.nvim_set_hl(0, "NeoTreeIndentMarker", { fg = dimmer })
+			vim.api.nvim_set_hl(0, "NeoTreeExpander", { fg = dim })
 			vim.api.nvim_set_hl(0, "NeoTreeVertSplit", { link = "VertSplit" })
 			vim.api.nvim_set_hl(0, "NeoTreeWinSeparator", { link = "WinSeparator" })
 			vim.api.nvim_set_hl(0, "NeoTreeFloatBorder", { link = "FloatBorder" })
@@ -400,45 +395,9 @@ return {
 			end,
 		})
 
-		-- Set NeoTree window options + show file info in statusline on hover
-		vim.api.nvim_create_autocmd("FileType", {
-			pattern = "neo-tree",
-			callback = function(ev)
-				vim.wo.signcolumn = "no"
-				vim.wo.number = false
-				vim.wo.relativenumber = false
-				vim.wo.wrap = false
-
-				local function fmt_size(bytes)
-					if bytes < 1024 then return bytes .. " B"
-					elseif bytes < 1024 * 1024 then return string.format("%.1f KB", bytes / 1024)
-					else return string.format("%.1f MB", bytes / (1024 * 1024))
-					end
-				end
-
-				vim.api.nvim_create_autocmd("CursorMoved", {
-					buffer = ev.buf,
-					callback = function()
-						local ok, manager = pcall(require, "neo-tree.sources.manager")
-						if not ok then return end
-						local state = manager.get_state("filesystem")
-						if not state or not state.tree then return end
-						local node = state.tree:get_node()
-						if not node or node.type ~= "file" then
-							vim.wo.statusline = " "
-							return
-						end
-						local stat = vim.uv.fs_stat(node.path)
-						if not stat then
-							vim.wo.statusline = " "
-							return
-						end
-						local size = fmt_size(stat.size)
-						local mtime = os.date("  %d %b %Y  %H:%M", stat.mtime.sec)
-						vim.wo.statusline = "%#NeoTreeFileSize#   " .. size .. " %#NeoTreeLastModified#" .. mtime .. " %*"
-					end,
-				})
-			end,
-		})
+		-- Info card (`K`) and the winbar title.
+		require("tree-card").setup()
+		-- Prompts, filter, preview and `?` in the card style; cursor caret.
+		require("tree-popups").setup()
 	end,
 }

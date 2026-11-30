@@ -77,13 +77,22 @@ return {
             terminate = "",
           },
         },
-        floating = { border = "rounded", mappings = { close = { "q", "<Esc>" } } },
+        floating = { border = require("ui").border, mappings = { close = { "q", "<Esc>" } } },
       })
 
       -- Auto open/close UI
       dap.listeners.after.event_initialized["dapui_config"] = function() dapui.open() end
       dap.listeners.before.event_terminated["dapui_config"] = function() dapui.close() end
       dap.listeners.before.event_exited["dapui_config"] = function() dapui.close() end
+
+      -- The statusline's debugger segment follows the session.
+      for _, event in ipairs({ "event_initialized", "event_stopped", "event_continued", "event_terminated", "event_exited" }) do
+        dap.listeners.after[event]["statusline"] = function()
+          vim.schedule(function()
+            if package.loaded.lualine then require("lualine").refresh({ place = { "statusline" } }) end
+          end)
+        end
+      end
 
       -- ── Virtual text ─────────────────────────────────────────────────────
       require("nvim-dap-virtual-text").setup({

@@ -59,7 +59,7 @@ return {
       follow_files = true,
     },
     attach_to_untracked = true,
-    current_line_blame = false, -- Toggle with <leader>tb
+    current_line_blame = false, -- Toggle with <leader>htb
     current_line_blame_opts = {
       virt_text = true,
       virt_text_pos = "eol",
@@ -74,7 +74,7 @@ return {
     status_formatter = nil,
     max_file_length = 20000,
     preview_config = {
-      border = "rounded",
+      border = require("ui").border,
       style = "minimal",
       relative = "cursor",
       row = 0,
@@ -120,10 +120,10 @@ return {
       end, "Diff against last commit")
 
       -- Toggles
-      map("n", "<leader>tb", gs.toggle_current_line_blame, "Toggle line blame")
-      map("n", "<leader>td", gs.toggle_deleted, "Toggle deleted lines")
-      map("n", "<leader>tw", gs.toggle_word_diff, "Toggle word diff")
-      map("n", "<leader>tl", gs.toggle_linehl, "Toggle line highlight")
+      map("n", "<leader>htb", gs.toggle_current_line_blame, "Toggle line blame")
+      map("n", "<leader>htd", gs.toggle_deleted, "Toggle deleted lines")
+      map("n", "<leader>htw", gs.toggle_word_diff, "Toggle word diff")
+      map("n", "<leader>htl", gs.toggle_linehl, "Toggle line highlight")
 
       -- Text object
       map({ "o", "x" }, "ih", ":<C-U>Gitsigns select_hunk<CR>", "Select hunk")
