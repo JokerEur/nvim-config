@@ -11,7 +11,7 @@
 -- * left: what you are editing (file, branch, problems)
 -- * right: what is working on it — language servers (a spinner and what
 --   they are doing while busy, ✗ when one crashed), the formatter `<leader>lf`
---   uses, linters, Copilot, the debugger — then the file type and position
+--   uses, linters, the debugger — then the file type and position
 -- * a recording macro, search matches and the selection size light up in
 --   their own colors at the start of the right side
 -- * encoding / line endings show up only when they are not utf-8 / unix
@@ -37,7 +37,6 @@ local MODE_COLORS = {
 
 local ICONS = {
 	mode = "\u{e62b}", -- nf-custom-vim
-	copilot = "\u{f4b8}", -- nf-oct-copilot
 	readonly = "\u{f033e}", -- nf-md-lock
 	search = ui.icons.search,
 	tree = "\u{f0645}", -- nf-md-file_tree
@@ -125,11 +124,10 @@ end
 
 local SEVERITY_HL = { "DiagnosticError", "DiagnosticWarn", "DiagnosticInfo", "DiagnosticHint" }
 
--- Clients attached to the buffer, without Copilot (it has its own icon) and
--- the in-process rename-fix helper (lua/rename-fix.lua).
+-- Clients attached to the buffer, excluding the in-process rename-fix helper.
 local function clients(bufnr)
 	return vim.tbl_filter(function(client)
-		return client.name ~= "copilot" and client.name ~= "rename-fix"
+		return client.name ~= "rename-fix"
 	end, vim.lsp.get_clients({ bufnr = bufnr or 0 }))
 end
 
@@ -266,13 +264,6 @@ local function tools()
 		end
 	end
 
-	-- Copilot: dim when idle, accent while it is thinking, warning on trouble.
-	if #vim.lsp.get_clients({ bufnr = 0, name = "copilot" }) > 0 then
-		sep()
-		local color = vim.g.copilot_pending and "FloatTitle"
-			or vim.g.copilot_status == "Warning" and "DiagnosticWarn" or "dim"
-		parts[#parts + 1] = { color, ICONS.copilot }
-	end
 	return seg(parts)
 end
 

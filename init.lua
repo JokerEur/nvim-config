@@ -1,3 +1,14 @@
+-- Desktop launches may skip shell startup files that set up user tools.
+local user_home = vim.uv.os_homedir()
+local executable_paths = vim.split(vim.env.PATH or "", ":", { plain = true, trimempty = true })
+for _, relative_path in ipairs({ "/.local/bin", "/.cargo/bin" }) do
+  local path = user_home .. relative_path
+  if vim.uv.fs_stat(path) and not vim.tbl_contains(executable_paths, path) then
+    table.insert(executable_paths, 1, path)
+  end
+end
+vim.env.PATH = table.concat(executable_paths, ":")
+
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not vim.uv.fs_stat(lazypath) then
 	vim.fn.system({
@@ -27,7 +38,7 @@ if vim.lsp and not vim.lsp._buf_get_clients_shim_applied then
   end
 end
 
-vim.lsp.set_log_level("ERROR")
+vim.lsp.log.set_level("ERROR")
 
 require("nvim-options")
 require("ui").setup()

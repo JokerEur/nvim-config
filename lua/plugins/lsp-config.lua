@@ -320,7 +320,7 @@ return {
           local bufnr = args.buf
           local keymap_opts = { buffer = bufnr }
 
-          if client.supports_method("textDocument/inlayHint") then
+          if client:supports_method("textDocument/inlayHint") then
             inlay_hints.attach(bufnr)
           end
 

@@ -191,8 +191,9 @@ function M.setup()
   -- Servers ask for a refresh when their view changes (e.g. rust-analyzer
   -- finishing indexing); the built-in handler only refreshes its own hints.
   vim.lsp.handlers["workspace/inlayHint/refresh"] = function(err, _, ctx)
-    if not err then
-      for _, bufnr in ipairs(vim.lsp.get_buffers_by_client_id(ctx.client_id)) do
+    local client = not err and vim.lsp.get_client_by_id(ctx.client_id)
+    if client then
+      for bufnr in pairs(client.attached_buffers) do
         schedule(bufnr)
       end
     end
