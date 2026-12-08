@@ -7,7 +7,6 @@
   "cmp-nvim-lsp": { "branch": "main", "commit": "cd4ee08a988deb47ac3726f418fb27fe1a95729d" },
   "cmp-path": { "branch": "main", "commit": "c642487086dbd9a93160e1679a1327be111cbc25" },
   "cmp_luasnip": { "branch": "master", "commit": "98d9cb5c2c38532bd9bdb481067b20fea8f32e90" },
-  "codex-complete.nvim": { "branch": "main", "commit": "19f4afa1352e80147d34132afd546ddfee147e78" },
   "codex.nvim": { "branch": "main", "commit": "1971c52feb0d3383b485718ce4d8cc2583b0af6c" },
   "cursortab.nvim": { "branch": "main", "commit": "1724c382682415e80e9188b2b1cd2cc4d3f66f57" },
   "dressing.nvim": { "branch": "master", "commit": "2d7c2db2507fa3c4956142ee607431ddb2828639" },
